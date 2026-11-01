@@ -71,25 +71,45 @@ userdel antec-flux-pro-display` if you want it gone. The display's USB node keep
 group until the display is replugged. The panel blanks a few seconds after the last
 frame.
 
-## For AI agents
+## Engineering notes
 
-What is not obvious from the files:
-
-- The display is a HID device with only an OUT endpoint, so it never gets a hidraw
-  node and is driven over libusb. Do not look for a kernel driver.
-- The service has no `[Install]` section on purpose: the udev rule starts and stops it
-  with the device. `systemctl enable` refuses; `mask` turns it off.
-- The unit runs as a static user from `sysusers.d`, because the udev rule assigns the
-  USB node to that user's group whenever the display appears, service running or not.
+- **No kernel driver.** The display is a HID device with only an OUT endpoint, so it
+  never gets a hidraw node; the daemon drives it over libusb.
+- **Static user and group.** The [unit](antec-flux-pro-display.service#L21-L24)
+  uses the account created by [sysusers.d](antec-flux-pro-display.sysusers#L1-L4).
+  The [udev rule](60-antec-flux-pro-display.rules#L6-L9) assigns the USB node to
+  that group even while the service is stopped, so the group must persist.
   The rule must stay numbered below 99 so `99-systemd.rules` sees its tag.
-- The unit does not set `PrivateNetwork=`: libusb learns of hotplug through a netlink
-  socket and its device list goes stale without one.
-- The `000?-*.patch` series is upstream's code with fixes offered upstream as
-  [PR #5](https://github.com/Reikooters/antec-flux-pro-display/pull/5), still open.
-  Rebase on new releases; drop each once merged.
-- To verify a change: the service is `active`, the journal shows two "using" lines
-  and nothing after, `systemd-analyze security` still says "safe", and unplugging
-  the display stops the service while replugging starts it.
+- **Device-triggered startup.** The rule requests the service when the display
+  appears; [`BindsTo` and `After`](antec-flux-pro-display.service#L4-L10) tie it
+  to the device. There is no `[Install]` section and nothing to enable.
+- **Bad configuration stops retries.** The daemon exits with status 2 for a
+  configuration error. [`RestartPreventExitStatus=2`](antec-flux-pro-display.service#L15-L19)
+  prevents restarts that cannot fix the file.
+- **Netlink trade-off.** The shipped unit sets
+  [`PrivateNetwork=yes`](antec-flux-pro-display.service#L28-L51), isolating the
+  netlink socket libusb uses for hotplug, while allowing `AF_NETLINK` sockets.
+  Its comments rely on device binding for unplugging and the daemon reopening
+  after a failed write. This records the unit's rationale; hardware recovery
+  under that setting still needs confirmation.
+
+The [PKGBUILD](PKGBUILD#L13-L40) applies three patches to upstream v1.2:
+
+- [USB errors and digits](0001-usb-errors-and-digits.patch): returns USB errors,
+  retains the OUT endpoint, and adds rounding, clamping and non-finite-value tests.
+- [Config, CLI and sensor matching](0002-config-cli-and-sensor-matching.patch):
+  adds config validation, `--list-sensors`, exact PCI ID matching and parser tests.
+- [Rescan and reconnect](0003-rescan-log-once-and-reconnect.patch): rescans missing
+  sensors, retries display opens after write failures and logs sensor state changes once.
+
+The recipe identifies these as fixes offered to upstream in
+[PR #5](https://github.com/Reikooters/antec-flux-pro-display/pull/5).
+The PR is still open: rebase the patches on new upstream releases and drop each
+one once it is merged. The [check step](PKGBUILD#L52-L57) runs `cargo test --frozen --release`.
+
+To verify a change on hardware: the service is `active`, the journal shows two
+"using" lines and nothing after, `systemd-analyze security` still says "safe",
+and unplugging the display stops the service while replugging starts it.
 
 ## License
 
